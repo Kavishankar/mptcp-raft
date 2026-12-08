@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Raft implementation structs</title>
+<meta name="claude:search" content="A class diagram of a from-scratch Raft implementation in Go: the Node struct and its state, its Options, the Storage, Transport and FSM interfaces with their implementations, and the writer and RPC service around it. A slide-ready 16:9 drawing with a button to copy the SVG. Also called a struct diagram or UML class diagram.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: clinical, engineering-desk; one finding-like title, then the drawing.
+   IDEA: a transit network map: two parallel lines (paths) every station (peer) sits on.
+   PICTURE: the 16:9 architecture drawing itself, large, on a white plate.
+   COLOUR and TYPE: deep green #00463c band, white plate, lime-white #e6f5c8 layers, coral #ff6f59 for the fault; Inter Tight + Inter.
+   LAYOUT: green title band, full-width plate, caption and copy button below. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1513);--ink:light-dark(#12221f,#e8efe9);--muted:light-dark(#4d5e5a,#a9b8b3);--green:#00463c;--lime:#e6f5c8;--coral:#ff6f59}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+header.band{background:var(--green);color:#fff;padding-bottom:clamp(80px,9vw,120px)}
+h1{font:700 clamp(30px,4.4vw,48px)/1.05 "Inter Tight",Inter,sans-serif;margin:0 0 12px;max-width:22ch;text-wrap:balance}
+header p{margin:0;max-width:66ch;color:var(--lime);font-size:17px}
+main{margin-top:clamp(-100px,-8vw,-64px)}
+.plate{max-width:1240px;margin:0 auto;background:#fff;border-radius:14px;box-shadow:0 18px 50px rgba(0,30,25,.18);padding:clamp(8px,1.6vw,20px)}
+.plate svg{display:block;width:100%;height:auto}
+figure{margin:0}
+figcaption{max-width:1240px;margin:18px auto 0;color:var(--muted);font-size:15px}
+.row{max-width:1240px;margin:16px auto 0;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+button{font:600 16px Inter,sans-serif;min-height:44px;padding:0 18px;border-radius:10px;border:2px solid var(--green);background:var(--green);color:#fff;cursor:pointer}
+button:focus-visible{outline:3px solid var(--coral);outline-offset:2px}
+#status{color:var(--muted);font-size:14px}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>Inside the Raft implementation</h1>
+  <p>One Node struct owns all Raft state behind a single mutex and reaches disk, network and the state machine only through three small interfaces.</p>
+</header>
+<main class="band">
+<figure>
+<div class="plate">
+<svg id="structs" viewBox="0 0 1200 710" role="img" aria-label="Class diagram of the Raft implementation: Node holds persistent, volatile, membership, snapshot and leader-only state and uses three interfaces through its Options: Storage (FileStorage, MemStorage for tests), Transport (RPCTransport with per-peer connections, memTransport for tests) and FSM (kv.Store, testFSM for tests). The writer submits commands and gets OnApply callbacks; Service exposes Node&#x27;s RPC handlers over net/rpc." font-family="Inter, Arial, Helvetica, sans-serif" xmlns="http://www.w3.org/2000/svg"><defs>
+<marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#12221f"/></marker>
+<marker id="tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M1 1L11 6L1 11z" fill="#ffffff" stroke="#12221f" stroke-width="1.4"/></marker>
+</defs><rect width="1200" height="710" fill="#ffffff"/><rect x="330" y="40" width="340" height="486" rx="12" fill="#ffffff" stroke="#00463c" stroke-width="2.5"/>
+<rect x="330" y="40" width="340" height="38" rx="12" fill="#00463c"/>
+<rect x="330" y="66" width="340" height="12" fill="#00463c"/>
+<text x="344" y="65" font-size="15" font-weight="600" fill="#ffffff">Node</text>
+<text x="656" y="65" font-size="11.5" text-anchor="end" fill="#e6f5c8">internal/raft · one per server</text>
+<text x="344" y="100" font-size="11" font-weight="600" fill="#00463c">Persistent (fsync before replying)</text>
+<text x="344" y="116" font-size="12" fill="#12221f">term · votedFor · entries []Entry</text>
+<text x="344" y="132" font-size="12" fill="#12221f">entries[0] = snapshot index/term sentinel</text>
+<text x="344" y="155" font-size="11" font-weight="600" fill="#00463c">Volatile</text>
+<text x="344" y="171" font-size="12" fill="#12221f">role · leaderID · commitIndex · lastApplied</text>
+<text x="344" y="194" font-size="11" font-weight="600" fill="#00463c">Membership</text>
+<text x="344" y="210" font-size="12" fill="#12221f">config Membership · configIndex</text>
+<text x="344" y="233" font-size="11" font-weight="600" fill="#00463c">Snapshots</text>
+<text x="344" y="249" font-size="12" fill="#12221f">snapshot · pendingSnap *Snapshot</text>
+<text x="344" y="272" font-size="11" font-weight="600" fill="#00463c">Leader only</text>
+<text x="344" y="288" font-size="12" fill="#12221f">nextIndex · matchIndex · votes, per peer</text>
+<text x="344" y="311" font-size="11" font-weight="600" fill="#00463c">Concurrency</text>
+<text x="344" y="327" font-size="12" fill="#12221f">mu sync.Mutex guards all state</text>
+<text x="344" y="343" font-size="12" fill="#12221f">timer (election) · applyCond · stopCh</text>
+<text x="344" y="366" font-size="11" font-weight="600" fill="#00463c">Goroutines</text>
+<text x="344" y="382" font-size="12" fill="#12221f">heartbeatLoop · applyLoop · one per RPC</text>
+<text x="344" y="405" font-size="11" font-weight="600" fill="#00463c">Public API</text>
+<text x="344" y="421" font-size="12" fill="#12221f">Submit · State · Stop · Members</text>
+<text x="344" y="437" font-size="12" fill="#12221f">AddServer · RemoveServer</text>
+<text x="344" y="460" font-size="11" font-weight="600" fill="#00463c">RPC handlers</text>
+<text x="344" y="476" font-size="12" fill="#12221f">HandleRequestVote · HandleAppendEntries</text>
+<text x="344" y="492" font-size="12" fill="#12221f">HandleInstallSnapshot</text>
+<rect x="330" y="542" width="340" height="140" rx="9" fill="#ffffff" stroke="#00463c" stroke-width="1.5"/>
+<text x="342" y="564" font-size="14" font-weight="600" fill="#00463c">Data types</text>
+<text x="658" y="564" font-size="11" text-anchor="end" fill="#4d5e5a">types.go</text>
+<text x="342" y="584" font-size="12" fill="#12221f">Entry {Index, Term, Type, Data}</text>
+<text x="342" y="601" font-size="12" fill="#12221f">Type: command · noop · config</text>
+<text x="342" y="618" font-size="12" fill="#12221f">Snapshot {Index, Term, Config, Data}</text>
+<text x="342" y="635" font-size="12" fill="#12221f">Membership map[id]addr · PersistentState</text>
+<text x="342" y="652" font-size="12" fill="#12221f">RPC Args/Reply: RequestVote · AppendEntries</text>
+<text x="342" y="669" font-size="12" fill="#12221f">· InstallSnapshot (single chunk)</text>
+<rect x="20" y="40" width="250" height="186" rx="9" fill="#ffffff" stroke="#00463c" stroke-width="1.5"/>
+<text x="32" y="62" font-size="14" font-weight="600" fill="#00463c">Options</text>
+<text x="258" y="62" font-size="11" text-anchor="end" fill="#4d5e5a">config</text>
+<text x="32" y="82" font-size="12" fill="#12221f">ID · Peers Membership</text>
+<text x="32" y="99" font-size="12" fill="#12221f">ElectionMin · ElectionMax</text>
+<text x="32" y="116" font-size="12" fill="#12221f">Heartbeat = ElectionMin ÷ 3</text>
+<text x="32" y="133" font-size="12" fill="#12221f">SnapshotEvery (0 = off) · MaxBatch</text>
+<text x="32" y="150" font-size="12" fill="#12221f">Storage · Transport · FSM</text>
+<text x="32" y="167" font-size="12" fill="#12221f">OnApply func(Entry) · Log</text>
+<rect x="20" y="262" width="250" height="132" rx="9" fill="#ffffff" stroke="#00463c" stroke-width="1.5"/>
+<text x="32" y="284" font-size="14" font-weight="600" fill="#00463c">writer</text>
+<text x="258" y="284" font-size="11" text-anchor="end" fill="#4d5e5a">cmd/raftnode</text>
+<text x="32" y="304" font-size="12" fill="#12221f">node *raft.Node · seq</text>
+<text x="32" y="321" font-size="12" fill="#12221f">pending map[index]pendingWrite</text>
+<text x="32" y="338" font-size="12" fill="#12221f">pendingWrite {term, at, mono}</text>
+<text x="32" y="355" font-size="12" fill="#12221f">logs commit latency, write_failed</text>
+<rect x="20" y="430" width="250" height="112" rx="9" fill="#ffffff" stroke="#00463c" stroke-width="1.5"/>
+<text x="32" y="452" font-size="14" font-weight="600" fill="#00463c">Service</text>
+<text x="258" y="452" font-size="11" text-anchor="end" fill="#4d5e5a">net/rpc server</text>
+<text x="32" y="472" font-size="12" fill="#12221f">n *Node, registered as &quot;Raft&quot;</text>
+<text x="32" y="489" font-size="12" fill="#12221f">Serve(node, listener) answers</text>
+<text x="32" y="506" font-size="12" fill="#12221f">RPCs on accepted MPTCP conns</text>
+<rect x="20" y="578" width="250" height="96" rx="9" fill="#ffffff" stroke="#00463c" stroke-width="1.5"/>
+<text x="32" y="600" font-size="14" font-weight="600" fill="#00463c">monoclock.Handler</text>
+<text x="258" y="600" font-size="11" text-anchor="end" fill="#4d5e5a">logging</text>
+<text x="32" y="620" font-size="12" fill="#12221f">wraps slog.Handler, adds &quot;mono&quot;</text>
+<text x="32" y="637" font-size="12" fill="#12221f">(CLOCK_MONOTONIC) to every event</text>
+<rect x="730" y="40" width="196" height="150" rx="9" fill="#e6f5c8" stroke="#00463c" stroke-width="1.5"/>
+<text x="742" y="57" font-size="10.5" fill="#4d5e5a">interface</text>
+<text x="742" y="71" font-size="14" font-weight="600" fill="#00463c">Storage</text>
+<text x="742" y="91" font-size="12" fill="#12221f">Load()</text>
+<text x="742" y="108" font-size="12" fill="#12221f">SaveState(term, vote)</text>
+<text x="742" y="125" font-size="12" fill="#12221f">AppendLog · RewriteLog</text>
+<text x="742" y="142" font-size="12" fill="#12221f">SaveSnapshot(snap, log)</text>
+<rect x="966" y="40" width="214" height="86" rx="9" fill="#ffffff" stroke="#00463c" stroke-width="1.5"/>
+<text x="978" y="62" font-size="14" font-weight="600" fill="#00463c">FileStorage</text>
+<text x="978" y="82" font-size="12" fill="#12221f">state.json · log.jsonl</text>
+<text x="978" y="99" font-size="12" fill="#12221f">snapshot.gob · fsync, rename</text>
+<rect x="966" y="134" width="214" height="56" rx="9" fill="#ffffff" stroke="#7d8f89" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="978" y="156" font-size="14" font-weight="600" fill="#4d5e5a">MemStorage</text>
+<text x="1168" y="156" font-size="11" text-anchor="end" fill="#4d5e5a">tests</text>
+<text x="978" y="176" font-size="12" fill="#12221f">in-memory, survives crash</text>
+<rect x="730" y="222" width="196" height="204" rx="9" fill="#e6f5c8" stroke="#00463c" stroke-width="1.5"/>
+<text x="742" y="239" font-size="10.5" fill="#4d5e5a">interface</text>
+<text x="742" y="253" font-size="14" font-weight="600" fill="#00463c">Transport</text>
+<text x="742" y="273" font-size="12" fill="#12221f">Call(peer, addr, method,</text>
+<text x="742" y="290" font-size="12" fill="#12221f">args, reply) error</text>
+<rect x="966" y="222" width="214" height="140" rx="9" fill="#ffffff" stroke="#00463c" stroke-width="1.5"/>
+<text x="978" y="244" font-size="14" font-weight="600" fill="#00463c">RPCTransport</text>
+<text x="978" y="264" font-size="12" fill="#12221f">Dial over MPTCP or TCP</text>
+<text x="978" y="281" font-size="12" fill="#12221f">Timeout 500 ms · RedialAfter 3</text>
+<text x="978" y="298" font-size="12" fill="#12221f">peers map[id]*peerConn</text>
+<text x="978" y="315" font-size="12" fill="#12221f">peerConn: *rpc.Client,</text>
+<text x="978" y="332" font-size="12" fill="#12221f">timeouts, lastTimeout, dials</text>
+<rect x="966" y="370" width="214" height="56" rx="9" fill="#ffffff" stroke="#7d8f89" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="978" y="392" font-size="14" font-weight="600" fill="#4d5e5a">memTransport</text>
+<text x="1168" y="392" font-size="11" text-anchor="end" fill="#4d5e5a">tests</text>
+<text x="978" y="412" font-size="12" fill="#12221f">drops, cuts, delay</text>
+<rect x="730" y="458" width="196" height="150" rx="9" fill="#e6f5c8" stroke="#00463c" stroke-width="1.5"/>
+<text x="742" y="475" font-size="10.5" fill="#4d5e5a">interface</text>
+<text x="742" y="489" font-size="14" font-weight="600" fill="#00463c">FSM</text>
+<text x="742" y="509" font-size="12" fill="#12221f">Apply(Entry)</text>
+<text x="742" y="526" font-size="12" fill="#12221f">Snapshot() []byte</text>
+<text x="742" y="543" font-size="12" fill="#12221f">Restore([]byte)</text>
+<rect x="966" y="458" width="214" height="86" rx="9" fill="#ffffff" stroke="#00463c" stroke-width="1.5"/>
+<text x="978" y="480" font-size="14" font-weight="600" fill="#00463c">kv.Store</text>
+<text x="1168" y="480" font-size="11" text-anchor="end" fill="#4d5e5a">internal/kv</text>
+<text x="978" y="500" font-size="12" fill="#12221f">data map[string]string</text>
+<text x="978" y="517" font-size="12" fill="#12221f">Command {k, v} as JSON</text>
+<rect x="966" y="552" width="214" height="56" rx="9" fill="#ffffff" stroke="#7d8f89" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="978" y="574" font-size="14" font-weight="600" fill="#4d5e5a">testFSM</text>
+<text x="1168" y="574" font-size="11" text-anchor="end" fill="#4d5e5a">tests</text>
+<text x="978" y="594" font-size="12" fill="#12221f">records applied commands</text>
+<line x1="670" y1="115" x2="726" y2="115" stroke="#12221f" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="698" y="107" font-size="11" text-anchor="middle" fill="#12221f">uses</text>
+<line x1="670" y1="270" x2="726" y2="270" stroke="#12221f" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="698" y="262" font-size="11" text-anchor="middle" fill="#12221f">uses</text>
+<line x1="670" y1="510" x2="726" y2="510" stroke="#12221f" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="698" y="502" font-size="11" text-anchor="middle" fill="#12221f">uses</text>
+<line x1="966" y1="83" x2="929" y2="83" stroke="#12221f" stroke-width="1.6" marker-end="url(#tri)"/>
+<line x1="966" y1="162" x2="929" y2="162" stroke="#12221f" stroke-width="1.6" marker-end="url(#tri)"/>
+<line x1="966" y1="290" x2="929" y2="290" stroke="#12221f" stroke-width="1.6" marker-end="url(#tri)"/>
+<line x1="966" y1="398" x2="929" y2="398" stroke="#12221f" stroke-width="1.6" marker-end="url(#tri)"/>
+<line x1="966" y1="501" x2="929" y2="501" stroke="#12221f" stroke-width="1.6" marker-end="url(#tri)"/>
+<line x1="966" y1="580" x2="929" y2="580" stroke="#12221f" stroke-width="1.6" marker-end="url(#tri)"/>
+<line x1="330" y1="110" x2="274" y2="110" stroke="#12221f" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="300" y="102" font-size="11" text-anchor="middle" fill="#12221f">opt</text>
+<line x1="270" y1="310" x2="326" y2="310" stroke="#12221f" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="300" y="302" font-size="11" text-anchor="middle" fill="#12221f">Submit</text>
+<line x1="330" y1="352" x2="274" y2="352" stroke="#12221f" stroke-width="1.6" stroke-dasharray="5 4" marker-end="url(#ah)"/>
+<text x="300" y="344" font-size="11" text-anchor="middle" fill="#12221f">OnApply</text>
+<line x1="270" y1="480" x2="326" y2="480" stroke="#12221f" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="300" y="472" font-size="11" text-anchor="middle" fill="#12221f">Handle*</text>
+<line x1="690" y1="690" x2="720" y2="690" stroke="#12221f" stroke-width="1.6" marker-end="url(#ah)"/>
+<text x="728" y="694" font-size="11.5" fill="#12221f">holds or calls</text>
+<line x1="830" y1="690" x2="860" y2="690" stroke="#12221f" stroke-width="1.6" marker-end="url(#tri)"/>
+<text x="868" y="694" font-size="11.5" fill="#12221f">implements</text>
+<rect x="962" y="682" width="26" height="16" rx="3" fill="#ffffff" stroke="#7d8f89" stroke-dasharray="4 3"/>
+<text x="996" y="694" font-size="11.5" fill="#12221f">test only</text>
+<rect x="1068" y="682" width="26" height="16" rx="3" fill="#e6f5c8" stroke="#00463c"/>
+<text x="1102" y="694" font-size="11.5" fill="#12221f">interface</text></svg>
+</div>
+<figcaption>Swapping the interface implementations is how the same Node runs in Docker (FileStorage, RPCTransport, kv.Store) and in the in-memory tests (MemStorage, memTransport, testFSM). Field names match internal/raft, internal/kv and cmd/raftnode.</figcaption>
+</figure>
+<div class="row"><button id="copy" type="button">Copy SVG for slides</button><span id="status" role="status"></span></div>
+</main>
+<script>
+{
+  const btn = document.getElementById('copy'), st = document.getElementById('status');
+  btn.addEventListener('click', async () => {
+    const svg = document.getElementById('structs').outerHTML;
+    try { await navigator.clipboard.writeText(svg); st.textContent = 'SVG copied. Paste it into your slide editor or save it as a .svg file.'; }
+    catch (e) { st.textContent = 'Copy was blocked by the browser. Right-click the diagram to copy or save it instead.'; }
+  });
+}
+</script>
+</body>
+</html>
