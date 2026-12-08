@@ -1,0 +1,5 @@
+{"transport":"mptcp","mptcp":true,"timeout":"500-1000","elect_min_ms":500,"elect_max_ms":1000,
+ "fault":"blackhole","target":"leader","victim":"peer3","leader_at_fault":"peer3","rep":1,
+ "run_start":"2026-12-08T00:38:30.336857143Z","fault_start":"2026-12-08T00:38:50.557267681Z","fault_end":"2026-12-08T00:39:08.942775856Z","run_end":"2026-12-08T00:39:29.205281266Z",
+ "run_start_mono":85335.177720,"fault_start_mono":85355.396502,"fault_end_mono":85375.662854,"run_end_mono":85395.925229,
+ "warmup_s":20,"snapshot_every":0,"fault_s":20,"recover_s":20,"kernel":"6.6.87.2-mptcp+"}

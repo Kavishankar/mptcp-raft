@@ -1,0 +1,5 @@
+{"transport":"mptcp","mptcp":true,"timeout":"1000-2000","elect_min_ms":1000,"elect_max_ms":2000,
+ "fault":"partition","target":"follower","victim":"peer1","leader_at_fault":"peer2","rep":1,
+ "run_start":"2026-12-08T01:36:35.624326813Z","fault_start":"2026-12-08T01:36:53.980527183Z","fault_end":"2026-12-08T01:37:14.446524295Z","run_end":"2026-12-08T01:37:33.079528681Z",
+ "run_start_mono":89033.106135,"fault_start_mono":89053.326208,"fault_end_mono":89073.792060,"run_end_mono":89094.321378,
+ "warmup_s":20,"snapshot_every":0,"fault_s":20,"recover_s":20,"kernel":"6.6.87.2-mptcp+"}

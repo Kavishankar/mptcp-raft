@@ -1,0 +1,163 @@
+\documentclass[conference]{IEEEtran}
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{url}
+\usepackage{booktabs}
+
+\begin{document}
+
+\title{Does Multipath TCP Keep Raft Stable?\\
+Measuring Leader Elections Under Per-Path Network Degradation}
+
+\author{\IEEEauthorblockN{Kavishankar Sivasamy}
+\IEEEauthorblockA{Khoury College of Computer Sciences, Northeastern University\\
+sivasamy.k@northeastern.edu}}
+
+\maketitle
+
+\section{Context}
+Raft~\cite{raft} is a leader-based consensus protocol used in systems such as
+etcd and Consul. Its liveness depends on timeouts: a leader sends periodic
+heartbeats, and a follower that hears nothing within its randomized election
+timeout (150--300\,ms in the original paper) starts an election. Raft
+implementations usually run over plain TCP, so each peer-to-peer connection is
+bound to a single network path. If that path fails or slows down, the
+connection stalls, even when the machines have other working paths between
+them. Such redundant paths are common: data-center servers are often
+connected to two top-of-rack switches, cloud VMs can have several network
+interfaces, and geo-distributed deployments may use more than one WAN link.
+This redundancy is normally used below the transport layer (NIC bonding,
+ECMP routing), where each TCP flow is still hashed onto one path and stalls
+until routing or the bond reacts.
+
+Multipath TCP (MPTCP)~\cite{rfc8684,raiciu} lets a single connection use
+several subflows over different paths, while the application still sees one
+ordinary socket. It has been part of the mainline Linux kernel since 5.6. If
+one path fails, traffic can move to another subflow without the application
+reconnecting.
+
+\section{Problem}
+Raft's timeouts cannot tell a crashed leader from a leader that sits behind a
+degraded path. As a result, a fault on a single link can cause spurious
+elections, leader churn and periods with no available leader. Partial network
+failures of this kind are common in production and are a known cause of
+outages in consensus-based systems~\cite{partial}. MPTCP looks like a natural
+fix, because it hides the failure of a single path below the transport layer.
+However, MPTCP has its own timing: it must detect that a path is bad and then
+retransmit on another subflow, and its scheduler may keep using a slow path.
+It is therefore unclear whether MPTCP actually prevents spurious elections, and
+for which faults and which Raft timeout settings. To our knowledge, this
+interaction has not been measured.
+
+\section{Proposed Work}
+This is a new measurement study built on our own implementation of an existing
+protocol.
+
+\textbf{Testbed (done).} We have built a Docker Compose testbed with three
+nodes, each connected to two independent networks (path A and path B). Each
+MPTCP connection has one subflow per path. A control script uses \texttt{tc
+netem} and link control to add delay, loss, blackholing or link-down to one
+path on chosen nodes. The same topology can also run with plain TCP as a
+baseline. Preliminary results with a heartbeat workload pinging every 100\,ms
+are shown in Table~\ref{tab:prelim}.
+
+\begin{table}[h]
+\centering
+\caption{Preliminary results: 100\,ms heartbeats, MPTCP}
+\label{tab:prelim}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Fault & Observed effect \\
+\midrule
+Blackhole path A & $\sim$300\,ms gap, then path B; no reconnect \\
+Path A link down & $\sim$500\,ms gap, then path B; no reconnect \\
++200\,ms on path A & RTT 200--400\,ms; scheduler stays on A \\
+Both paths cut 10\,s & $\sim$3\,s extra delay after restore (RTO) \\
+Plain TCP, blackhole A & connection stalls until A recovers \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The gap of 300--500\,ms when a path fails is larger than typical Raft election
+timeouts, which suggests that MPTCP alone may not prevent elections.
+
+\textbf{Raft implementation.} We will implement the full Raft protocol as
+specified in~\cite{raft} in Go, from scratch: leader election, log
+replication, the safety rules, persistent state, cluster membership changes
+and log compaction. It will run on the testbed's transport layer and log
+every timeout, term change and commit, so that these events can be measured.
+
+\textbf{Experiments.} For each fault (delay, loss, blackhole, link-down and
+full partition, applied to the leader's or a follower's path), we will run
+MPTCP and plain TCP with three election-timeout settings (150--300\,ms,
+500--1000\,ms and 1--2\,s) and a steady client write load. We will measure:
+(1)~the number of elections and leader changes, (2)~how long the cluster has no
+leader, (3)~commit latency at the median and 99th percentile, and (4)~recovery
+time after the fault ends. Each configuration will be repeated several times
+by an automated experiment runner.
+
+\textbf{Timeline (3 weeks).} Week 1: Raft implementation and tests. Week 2:
+finish and harden Raft, add instrumentation and the experiment runner. Week 3:
+run experiments, analyze results and write the final report.
+
+\section{Risks}
+\textbf{Raft bugs.} Raft is subtle, and bugs in our implementation could
+distort the results or delay the experiments. We will write tests that inject
+crashes, restarts and partitions, and check safety invariants on every run (at
+most one leader per term, and committed entries are never lost). Because the
+study centers on election timeouts, we will start experiments on leader
+election as soon as elections and heartbeats work, while the rest of the
+protocol is completed and tested.
+
+\textbf{Measurement noise.} Docker and netem timing can vary between runs. We
+will repeat each run, report distributions, and keep the host otherwise idle.
+
+\textbf{Kernel behavior.} MPTCP behavior depends on the kernel version and
+its default scheduler. We will record the kernel version and settings. The
+testbed has already shown that MPTCP works across both paths inside the
+containers. If results differ across kernels, we will report them per kernel version.
+
+\section{Success}
+The project succeeds if: (1)~our Raft implementation passes its tests and
+safety checks on three nodes, over both MPTCP and plain TCP;
+(2)~we run the full set of faults and timeout settings on both transports
+automatically; and (3)~we can state, with measurements, for which faults and
+timeout settings MPTCP prevents spurious elections and reduces unavailability
+compared to TCP, and where it does not.
+
+\section{Path to a Research Paper}
+A paper would need: larger clusters and real multi-homed or wide-area
+networks rather than emulated paths; more protocols (Multi-Paxos, and
+production systems such as etcd); an evaluation of mitigations such as Raft's
+PreVote extension~\cite{ongaro-thesis} and tuning MPTCP's path-failure
+detection (\texttt{net.mptcp.stale\_loss\_cnt}); an MPTCP scheduler or path manager designed
+for consensus, for example one that sends heartbeats redundantly on all
+subflows; and a model that relates MPTCP failover time to safe Raft timeout
+settings.
+
+\bibliographystyle{IEEEtran}
+\begin{thebibliography}{1}
+\bibitem{raft}
+D.~Ongaro and J.~Ousterhout, ``In search of an understandable consensus
+algorithm,'' in \emph{Proc. USENIX ATC}, 2014.
+
+\bibitem{rfc8684}
+A.~Ford, C.~Raiciu, M.~Handley, O.~Bonaventure, and C.~Paasch, ``TCP
+extensions for multipath operation with multiple addresses,'' RFC~8684, IETF,
+2020.
+
+\bibitem{raiciu}
+C.~Raiciu \emph{et al.}, ``How hard can it be? Designing and implementing a
+deployable multipath TCP,'' in \emph{Proc. USENIX NSDI}, 2012.
+
+\bibitem{partial}
+M.~Alfatafta, B.~Alkhatib, A.~Alquraan, and S.~Al-Kiswany, ``Toward a generic
+fault tolerance technique for partial network partitioning,'' in \emph{Proc.
+USENIX OSDI}, 2020.
+
+\bibitem{ongaro-thesis}
+D.~Ongaro, ``Consensus: Bridging theory and practice,'' Ph.D. dissertation,
+Stanford University, 2014.
+\end{thebibliography}
+
+\end{document}

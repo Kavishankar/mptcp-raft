@@ -1,0 +1,79 @@
+# Raft cluster on the same two-path topology as docker-compose.yml. Use it
+# with COMPOSE_FILE=docker-compose.raft.yml so scripts/pathctl.sh (which calls
+# plain `docker compose`) targets these containers. Service names match the
+# testbed (peer1..3), so only one of the two stacks can run at a time.
+#
+# Settings come from the environment (defaults in brackets):
+#   MPTCP [true]  ELECT_MIN [150ms]  ELECT_MAX [300ms]  HEARTBEAT [elect-min/3]
+#   SNAPSHOT_EVERY [1000]  WRITE_RATE [20]
+x-peer: &peer
+  image: mptcp-peer
+  pull_policy: never
+  cap_add: [NET_ADMIN]
+  sysctls:
+    net.mptcp.enabled: 1
+  environment:
+    PATHS: "path_a=10.10.1. path_b=10.10.2."
+    APP: raftnode
+
+services:
+  peer1:
+    <<: *peer
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    pull_policy: build
+    hostname: peer1
+    command:
+      - "--id=peer1"
+      - "--addr=10.10.1.11:7000"
+      - "--peers=peer2=10.10.1.12:7000,peer3=10.10.1.13:7000"
+      - "--mptcp=${MPTCP:-true}"
+      - "--elect-min=${ELECT_MIN:-150ms}"
+      - "--elect-max=${ELECT_MAX:-300ms}"
+      - "--heartbeat=${HEARTBEAT:-0s}"
+      - "--snapshot-every=${SNAPSHOT_EVERY:-1000}"
+      - "--write-rate=${WRITE_RATE:-20}"
+    networks:
+      path_a: { ipv4_address: 10.10.1.11 }
+      path_b: { ipv4_address: 10.10.2.11 }
+  peer2:
+    <<: *peer
+    hostname: peer2
+    command:
+      - "--id=peer2"
+      - "--addr=10.10.1.12:7000"
+      - "--peers=peer1=10.10.1.11:7000,peer3=10.10.1.13:7000"
+      - "--mptcp=${MPTCP:-true}"
+      - "--elect-min=${ELECT_MIN:-150ms}"
+      - "--elect-max=${ELECT_MAX:-300ms}"
+      - "--heartbeat=${HEARTBEAT:-0s}"
+      - "--snapshot-every=${SNAPSHOT_EVERY:-1000}"
+      - "--write-rate=${WRITE_RATE:-20}"
+    networks:
+      path_a: { ipv4_address: 10.10.1.12 }
+      path_b: { ipv4_address: 10.10.2.12 }
+  peer3:
+    <<: *peer
+    hostname: peer3
+    command:
+      - "--id=peer3"
+      - "--addr=10.10.1.13:7000"
+      - "--peers=peer1=10.10.1.11:7000,peer2=10.10.1.12:7000"
+      - "--mptcp=${MPTCP:-true}"
+      - "--elect-min=${ELECT_MIN:-150ms}"
+      - "--elect-max=${ELECT_MAX:-300ms}"
+      - "--heartbeat=${HEARTBEAT:-0s}"
+      - "--snapshot-every=${SNAPSHOT_EVERY:-1000}"
+      - "--write-rate=${WRITE_RATE:-20}"
+    networks:
+      path_a: { ipv4_address: 10.10.1.13 }
+      path_b: { ipv4_address: 10.10.2.13 }
+
+networks:
+  path_a:
+    ipam:
+      config: [{ subnet: 10.10.1.0/24 }]
+  path_b:
+    ipam:
+      config: [{ subnet: 10.10.2.0/24 }]
